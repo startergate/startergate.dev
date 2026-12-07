@@ -31,6 +31,11 @@
  * 먼저 보여준다(useSatellitePositions.ts).
  *
  * CelesTrak 요청은 이 스크립트가 하루 1회만 돌아서 사용 정책을 지킨다.
+ *
+ * 요청은 네트워크 오류·429·5xx일 때 백오프로 몇 번 재시도한다
+ * (fetchWithRetry). 그래도 실패한 요청이 하나라도 있거나 위성이 0개면
+ * 기존 satellites.json을 그대로 두고 비정상 종료한다 — 워크플로의
+ * 커밋·deploy 단계가 돌지 않아 빈/불완전한 데이터로 덮어쓰지 않는다.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -51,6 +56,7 @@ const PRIORITY_FILE = path.join(ROOT, "data/satellite-priority.json");
 const OUT_FILE = path.join(ROOT, "public/data/satellites.json");
 const GP_URL = "https://celestrak.org/NORAD/elements/gp.php";
 const SATCAT_URL = "https://celestrak.org/satcat/records.php";
+const RETRY_DELAYS_MS = [2000, 4000]; // 최대 3회 시도(첫 시도 + 재시도 2회)
 
 const GM_KM3_S2 = 398600.4418; // 지구 중력상수
 const EARTH_RADIUS_KM = 6378.137;
@@ -83,16 +89,68 @@ function screenDistance(a, b) {
   return Math.hypot(dLeft, dTop);
 }
 
+/** err.cause(예: undici의 UND_ERR_CONNECT_TIMEOUT)까지 붙여 오류를 한 줄로 만든다. */
+function describeError(err) {
+  if (!(err instanceof Error)) return String(err);
+  const cause = err.cause;
+  if (!cause) return err.message;
+  const causeText =
+    typeof cause === "object"
+      ? [cause.code, cause.message].filter(Boolean).join(" ") || String(cause)
+      : String(cause);
+  return `${err.message} (cause: ${causeText})`;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * url을 받아 본문까지 읽은 { ok, status, text }를 돌려준다. 네트워크
+ * 오류(fetch reject·본문 읽기 실패)와 429/5xx 응답이면 RETRY_DELAYS_MS만큼
+ * 기다렸다 다시 시도한다. 그 밖의 응답(2xx·4xx)은 그대로 돌려준다 —
+ * 4xx는 재시도 없이 호출한 쪽의 ok 검사에서 바로 실패한다.
+ */
+async function fetchWithRetry(url) {
+  const maxAttempts = RETRY_DELAYS_MS.length + 1;
+  for (let attempt = 1; ; attempt++) {
+    let reason;
+    try {
+      const res = await fetch(url);
+      const retryable = res.status === 429 || res.status >= 500;
+      if (retryable && attempt < maxAttempts) {
+        reason = `HTTP ${res.status}`;
+        await res.body?.cancel();
+      } else {
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, text };
+      }
+    } catch (err) {
+      if (attempt >= maxAttempts) throw err;
+      reason = describeError(err);
+    }
+    const delay = RETRY_DELAYS_MS[attempt - 1];
+    console.warn(
+      `[fetch-satellites] attempt ${attempt}/${maxAttempts} failed (${reason}), retrying in ${delay}ms: ${url}`,
+    );
+    await sleep(delay);
+  }
+}
+
 async function fetchTle(query) {
-  const res = await fetch(`${GP_URL}?${query}&FORMAT=TLE`);
+  const res = await fetchWithRetry(`${GP_URL}?${query}&FORMAT=TLE`);
   if (!res.ok) {
     throw new Error(`CelesTrak GP request failed (${res.status}): ${query}`);
   }
-  const text = (await res.text()).trim();
+  const text = res.text.trim();
   if (!text || text.startsWith("No GP data") || text.startsWith("Invalid query")) {
     return [];
   }
   const lines = text.split("\n").map((l) => l.trimEnd());
+  // 이름·1행·2행 3줄 단위가 아니면 응답이 잘린 것 — 앞부분만 쓰지 않고 실패로 본다.
+  if (lines.length % 3 !== 0) {
+    throw new Error(`CelesTrak GP response malformed (${lines.length} lines): ${query}`);
+  }
   const out = [];
   for (let i = 0; i + 2 < lines.length + 1 && i + 2 <= lines.length; i += 3) {
     const [name, tle1, tle2] = [lines[i], lines[i + 1], lines[i + 2]];
@@ -107,8 +165,22 @@ async function fetchByCatnr(noradId) {
   return entries[0];
 }
 
+// 개별 CATNR과 달리 그룹이 비어 오는 건 정상이 아니다 — 그 분류가 통째로
+// 빠진 채 파일이 써지지 않도록 실패로 취급한다.
 async function fetchGroup(group) {
-  return fetchTle(`GROUP=${group}`);
+  const entries = await fetchTle(`GROUP=${group}`);
+  if (entries.length === 0) {
+    throw new Error(`CelesTrak GP returned no data: GROUP=${group}`);
+  }
+  return entries;
+}
+
+function parseSatcatRecords(text, group) {
+  const records = JSON.parse(text);
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new Error(`CelesTrak SATCAT returned no records: GROUP=${group}`);
+  }
+  return records;
 }
 
 /**
@@ -116,11 +188,11 @@ async function fetchGroup(group) {
  * 그중 한국 소유(OWNER === "SKOR") NORAD ID를 함께 모은다.
  */
 async function fetchSatcatInfo(group) {
-  const res = await fetch(`${SATCAT_URL}?GROUP=${group}&FORMAT=json`);
+  const res = await fetchWithRetry(`${SATCAT_URL}?GROUP=${group}&FORMAT=json`);
   if (!res.ok) {
     throw new Error(`CelesTrak SATCAT request failed (${res.status}): GROUP=${group}`);
   }
-  const records = await res.json();
+  const records = parseSatcatRecords(res.text, group);
   const payloadIds = new Set();
   const koreanIds = new Set();
   for (const r of records) {
@@ -145,11 +217,11 @@ function parseNoradFromTle(tle1) {
  * 없어 자동으로 빠진다.)
  */
 async function fetchKoreanPayloads() {
-  const satcatRes = await fetch(`${SATCAT_URL}?GROUP=active&FORMAT=json`);
+  const satcatRes = await fetchWithRetry(`${SATCAT_URL}?GROUP=active&FORMAT=json`);
   if (!satcatRes.ok) {
     throw new Error(`CelesTrak SATCAT request failed (${satcatRes.status}): GROUP=active`);
   }
-  const records = await satcatRes.json();
+  const records = parseSatcatRecords(satcatRes.text, "active");
   const koreanIds = new Set();
   for (const r of records) {
     if (r.OBJECT_TYPE === "PAY" && r.OWNER === "SKOR") koreanIds.add(r.NORAD_CAT_ID);
@@ -260,6 +332,9 @@ async function main() {
 
   const satellites = [];
   const seen = new Set();
+  // 재시도 후에도 실패한 요청 수. "not found in CelesTrak"처럼 정상
+  // 응답에 데이터가 없는 경우는 세지 않는다.
+  let failures = 0;
 
   for (const p of priority) {
     try {
@@ -271,7 +346,8 @@ async function main() {
         console.warn(`[fetch-satellites] not found in CelesTrak: ${p.name} (${p.noradId})`);
       }
     } catch (err) {
-      console.warn(`[fetch-satellites] skip ${p.name} (${p.noradId}): ${err.message}`);
+      failures++;
+      console.warn(`[fetch-satellites] skip ${p.name} (${p.noradId}): ${describeError(err)}`);
     }
   }
 
@@ -305,7 +381,8 @@ async function main() {
       `[fetch-satellites] korean: ${koreanOther.length} non-geo + geo ${koreanGeo.length} candidates -> ${koreanGeoDeduped.length} after dedup`,
     );
   } catch (err) {
-    console.warn(`[fetch-satellites] korean payloads fetch failed: ${err.message}`);
+    failures++;
+    console.warn(`[fetch-satellites] korean payloads fetch failed: ${describeError(err)}`);
   }
 
   // 남는 자리를 채울 밝은 위성 후보 (앙각 기준 선정은 클라이언트가 한다).
@@ -318,7 +395,8 @@ async function main() {
       seen.add(noradId);
     }
   } catch (err) {
-    console.warn(`[fetch-satellites] visual group fetch failed: ${err.message}`);
+    failures++;
+    console.warn(`[fetch-satellites] visual group fetch failed: ${describeError(err)}`);
   }
 
   // 스타링크는 저궤도에 1만 기 넘게 퍼져 있어, 연속으로 N개를 받으면
@@ -336,7 +414,8 @@ async function main() {
       seen.add(noradId);
     }
   } catch (err) {
-    console.warn(`[fetch-satellites] starlink group fetch failed: ${err.message}`);
+    failures++;
+    console.warn(`[fetch-satellites] starlink group fetch failed: ${describeError(err)}`);
   }
 
   // GPS(중궤도) — 그룹 자체가 30여 기뿐이라 전부 받는다.
@@ -349,7 +428,8 @@ async function main() {
       seen.add(noradId);
     }
   } catch (err) {
-    console.warn(`[fetch-satellites] gps-ops group fetch failed: ${err.message}`);
+    failures++;
+    console.warn(`[fetch-satellites] gps-ops group fetch failed: ${describeError(err)}`);
   }
 
   // 글로나스(러시아 위성항법, 중궤도) — GPS와 같은 중궤도지만 궤도면
@@ -364,7 +444,8 @@ async function main() {
       seen.add(noradId);
     }
   } catch (err) {
-    console.warn(`[fetch-satellites] glo-ops group fetch failed: ${err.message}`);
+    failures++;
+    console.warn(`[fetch-satellites] glo-ops group fetch failed: ${describeError(err)}`);
   }
 
   // 정지궤도 — 경도별로 수백 기가 있어서 전부 후보로 쓰는 대신,
@@ -381,7 +462,16 @@ async function main() {
       seen.add(noradId);
     }
   } catch (err) {
-    console.warn(`[fetch-satellites] geo group fetch failed: ${err.message}`);
+    failures++;
+    console.warn(`[fetch-satellites] geo group fetch failed: ${describeError(err)}`);
+  }
+
+  if (failures > 0 || satellites.length === 0) {
+    console.error(
+      `[fetch-satellites] keeping existing ${OUT_FILE}: ${failures} request(s) failed, ${satellites.length} satellites collected`,
+    );
+    process.exitCode = 1;
+    return;
   }
 
   const payload = {
