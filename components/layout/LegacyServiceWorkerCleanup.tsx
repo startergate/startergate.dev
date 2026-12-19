@@ -9,13 +9,25 @@ import { useEffect } from "react";
  */
 export function LegacyServiceWorkerCleanup() {
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
+    // Some browsers (e.g. insecure contexts, certain in-app WebViews) expose
+    // `navigator.serviceWorker` as undefined or without getRegistrations.
+    const container = navigator.serviceWorker;
+    if (typeof container?.getRegistrations !== "function") return;
     const rootScope = `${location.origin}/`;
-    navigator.serviceWorker.getRegistrations().then((registrations) => {
-      for (const registration of registrations) {
-        if (registration.scope === rootScope) registration.unregister();
-      }
-    });
+    Promise.resolve()
+      .then(() => container.getRegistrations())
+      .then((registrations) => {
+        for (const registration of registrations) {
+          if (registration.scope === rootScope) {
+            // Cleanup is best effort; ignore unregister failures, including
+            // synchronous throws.
+            Promise.resolve()
+              .then(() => registration.unregister())
+              .catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   return null;
