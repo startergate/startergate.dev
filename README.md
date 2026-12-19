@@ -24,12 +24,13 @@ npm run dev
 | `npm run build` | Build a static export into `out/` |
 | `npm run lint` | Lint with ESLint |
 | `node scripts/fetch-satellites.mjs` | Refresh `public/data/satellites.json` from CelesTrak |
+| `node scripts/fetch-conferences.mjs` | Shallow-clone [startergate/Conferences](https://github.com/startergate/Conferences) into `.conferences/` (runs before `dev` and `build`; set `CONFERENCES_DIR` to use a local checkout) |
 
 ## Project Structure
 
 | Path | Contents |
 |---|---|
-| `app/` | Routes: `/{lang}/`, `/{lang}/projects/`, `/{lang}/projects/{id}/`, `/{lang}/timeline/` (`lang` is `ko` or `en`) |
+| `app/` | Routes: `/{lang}/`, `/{lang}/projects/`, `/{lang}/projects/{id}/`, `/{lang}/timeline/`, `/{lang}/conferences/` and its event and session pages (`lang` is `ko` or `en`) |
 | `components/` | UI components, grouped by page and layout |
 | `lib/` | i18n dictionaries, theme, analytics, satellite calculation |
 | `data/` | Site content: profile, projects, experiences, timeline, links |
