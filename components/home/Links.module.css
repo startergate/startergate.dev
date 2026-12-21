@@ -9,7 +9,8 @@
   margin-top: 40px;
 }
 
-.badge {
+/* Scoped under .row so it outranks the shared Badge .badge rule regardless of CSS chunk order */
+.row .badge {
   min-height: 44px;
   padding-right: 16px;
   font-size: 15px;
