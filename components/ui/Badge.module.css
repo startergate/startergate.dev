@@ -13,7 +13,13 @@
   text-decoration: none;
   transition: border-color 0.15s ease, transform 0.15s ease;
 }
-a.badge:hover {
+/* Button form: reset native button styles to match the link/span badges. */
+.button {
+  cursor: pointer;
+  font-family: inherit;
+}
+a.badge:hover,
+button.badge:hover {
   border-color: var(--accent);
   transform: translateY(-1px);
 }

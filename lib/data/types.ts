@@ -52,6 +52,9 @@ export type TimelineItem = {
   org?: L10n;
   description?: L10n;
   link?: string;
+  /** Ids of related projects (data/projects/*.json). Shown as chips under
+   * the card that open the project popup; validated in getTimelineItems. */
+  projects?: string[];
 };
 
 /**

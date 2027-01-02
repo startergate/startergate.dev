@@ -1,6 +1,7 @@
 import timelineData from "@/data/timeline.json";
 
 import { getExperiences } from "./experiences";
+import { getProjectById } from "./projects";
 import type { Experience, TimelineItem } from "./types";
 
 function experienceToTimelineItem(exp: Experience): TimelineItem {
@@ -23,6 +24,18 @@ function experienceToTimelineItem(exp: Experience): TimelineItem {
  */
 export function getTimelineItems(): TimelineItem[] {
   const stored = timelineData as TimelineItem[];
+  for (const item of stored) {
+    const seen = new Set<string>();
+    for (const id of item.projects ?? []) {
+      if (!getProjectById(id)) {
+        throw new Error(`data/timeline.json: unknown project id "${id}" in "${item.title.ko}".`);
+      }
+      if (seen.has(id)) {
+        throw new Error(`data/timeline.json: duplicate project id "${id}" in "${item.title.ko}".`);
+      }
+      seen.add(id);
+    }
+  }
   const fromExperiences = getExperiences().map(experienceToTimelineItem);
   return [...fromExperiences, ...stored].sort((a, b) =>
     b.startedAt.localeCompare(a.startedAt),
