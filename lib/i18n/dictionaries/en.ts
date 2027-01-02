@@ -219,6 +219,7 @@ const en: Dictionary = {
     all: "All",
     filterAria: "Timeline category filter",
     listAria: "Timeline",
+    relatedProjects: "Related projects",
     types: {
       career: "Career",
       award: "Awards",

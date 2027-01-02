@@ -217,6 +217,7 @@ const ko = {
     all: "전체",
     filterAria: "타임라인 분류 필터",
     listAria: "타임라인",
+    relatedProjects: "관련 프로젝트",
     types: {
       career: "경력",
       award: "수상",

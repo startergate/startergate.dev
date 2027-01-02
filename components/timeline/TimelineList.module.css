@@ -163,6 +163,44 @@
   color: var(--muted);
 }
 
+.stretchedLink {
+  color: inherit;
+  text-decoration: none;
+}
+.stretchedLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+/* Show the focus ring on the whole card rather than on the heading text. */
+.stretchedLink:focus-visible {
+  outline: none;
+}
+.item:has(.stretchedLink:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.related {
+  /* Sits above the stretched link's ::after so the chips get the clicks;
+     the row itself lets clicks through so the rest of the card still opens
+     the external link. */
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 12px;
+}
+
+/* The row ignores clicks (see above); the badges themselves take them. */
+.related button {
+  pointer-events: auto;
+}
+
 @media (max-width: 700px) {
   .axis {
     display: none;

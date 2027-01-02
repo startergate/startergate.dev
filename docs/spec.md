@@ -165,6 +165,8 @@
 - 카테고리 칩: 전체 / 경력 / 수상 / 자격 / 그룹 활동 / 학력.
 - 연도별로 묶은 세로 타임라인이다.
 - 데이터는 기존 `index.tsx`의 학력, 수상, 그룹 활동과 이력서 내용을 `data/timeline.json`으로 옮긴다.
+- 관련 프로젝트가 있는 항목(`projects`)은 카드 아래에 프로젝트 로고·이름 배지를 둔다(보이는 라벨은 없고, 묶음의 접근성 이름만 `관련 프로젝트`). 칩을 누르면 메인과 같이 URL을 바꾸지 않고 타임라인 위에 프로젝트 팝업을 띄운다. 팝업의 이전/다음은 그 항목의 관련 프로젝트 안에서만 움직인다. 프로젝트 페이지가 없는 수상작(E-Faucet, M2C)은 설명 텍스트로 둔다.
+- 외부 링크가 있는 카드는 카드 전체를 눌러 링크로 이동하되, 관련 프로젝트 칩은 그 위에서 따로 눌린다.
 
 ### 4.4 컨퍼런스
 
@@ -349,6 +351,7 @@ type Project = {
     org?: L10n;
     description?: L10n;
     link?: string;
+    projects?: string[];     // 관련 프로젝트 id(data/projects/*.json). 없는 id면 빌드 실패
   };
   ```
 - `data/people.json`, `data/organizations.json`: 기존 `src/enums/people.ts`, `organizations.ts`를 이름을 키로 하는 객체로 옮겼다.

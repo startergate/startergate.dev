@@ -6,8 +6,9 @@ import { getLinkIcon, type LinkIconType } from "@/lib/data/link-icons";
 import styles from "./Badge.module.css";
 
 /**
- * 공용 배지(기술/링크/GitHub·StackShare 핸들 등). href가 있으면 링크,
- * 없으면 일반 배지로 렌더한다 (시안 .badge/.logo 참고).
+ * Shared badge (techs, links, GitHub/StackShare handles, related
+ * projects). Renders a link with href, a button with onClick, otherwise a
+ * plain badge (see the design's .badge/.logo).
  *
  * 로고는 두 가지 방식으로 준다: 링크 종류(`iconType`, 예: "github")를
  * 주면 `getLinkIcon`으로 직접 찾아 쓰고, 기술 스택처럼 링크 종류가
@@ -15,6 +16,8 @@ import styles from "./Badge.module.css";
  */
 export function Badge({
   href,
+  onClick,
+  ariaHasPopup,
   mono,
   iconType,
   logoSrc,
@@ -26,6 +29,10 @@ export function Badge({
   style,
 }: {
   href?: string;
+  /** Renders a <button type="button"> when given and there is no href. */
+  onClick?: () => void;
+  /** aria-haspopup for the button form (e.g. "dialog" when it opens a popup). */
+  ariaHasPopup?: "dialog";
   mono?: string;
   /**
    * `lib/data/link-icons.ts`의 링크 종류(예: "github", "stackshare").
@@ -51,7 +58,7 @@ export function Badge({
   const resolvedLogoSrc = icon?.src ?? logoSrc;
   const resolvedLogoBackground = icon?.background ?? logoBackground;
   const resolvedLogoPadding = icon?.padding ?? logoPadding;
-  const Tag = href ? "a" : "span";
+
   const logoStyle: React.CSSProperties | undefined =
     resolvedLogoBackground || resolvedLogoPadding
       ? {
@@ -59,15 +66,15 @@ export function Badge({
           ...(resolvedLogoPadding ? { padding: resolvedLogoPadding } : null),
         }
       : undefined;
-  return (
-    <Tag
-      href={href}
-      target={href ? "_blank" : undefined}
-      rel={href ? "noreferrer" : undefined}
-      className={`${styles.badge} ${className ?? ""}`}
-      style={style}
-    >
-      <span className={`${styles.logo} ${logoClassName ?? ""}`} style={logoStyle}>
+  const content = (
+    <>
+      {/* In the button form the logo/monogram is decorative: keep it out of
+          the accessible name so only the label is announced. */}
+      <span
+        className={`${styles.logo} ${logoClassName ?? ""}`}
+        style={logoStyle}
+        aria-hidden={onClick && !href ? true : undefined}
+      >
         {resolvedLogoSrc ? (
           <Image
             src={`/images/${resolvedLogoSrc}`}
@@ -81,6 +88,32 @@ export function Badge({
         )}
       </span>
       {children}
-    </Tag>
+    </>
+  );
+  const badgeClass = `${styles.badge} ${className ?? ""}`;
+  if (href) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" className={badgeClass} style={style}>
+        {content}
+      </a>
+    );
+  }
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-haspopup={ariaHasPopup}
+        className={`${badgeClass} ${styles.button}`}
+        style={style}
+      >
+        {content}
+      </button>
+    );
+  }
+  return (
+    <span className={badgeClass} style={style}>
+      {content}
+    </span>
   );
 }
